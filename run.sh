@@ -30,11 +30,13 @@ OPTIONS
 		Check that current suffixes match a set of existing images and labels.
 	-m, --mode (segmentation|alignment)
 		Default mode for root URL ('alignment' is default).
+	-p, --port port_number
+		Server port.	
 EOF
 }
 
 
-TEMP=$(getopt -o 'hf::i:s:S:t:T:cm:g:' --long 'help,flat::,charter-img-suffix:,pred-seg-suffix:,gt-seg-suffix:,pregt-htr-suffix:,gt-htr-suffix:,check,mode:,flag:', -n "$0" -- "$@")
+TEMP=$(getopt -o 'hf::i:s:S:t:T:cm:g:p:' --long 'help,flat::,charter-img-suffix:,pred-seg-suffix:,gt-seg-suffix:,pregt-htr-suffix:,gt-htr-suffix:,check,mode:,flag:,port:', -n "$0" -- "$@")
 
 if [ $? -ne 0 ]; then
 	echo "Exit..." >&2
@@ -53,6 +55,7 @@ export FLASK_gt_htr_suffix='htr.gt.json'
 export FLASK_flag_suffix=''
 export FLASK_default_feature='alignment'
 export FLASK_fsdb_root='/home/nicolas/tmp/data/transcriptions_johannes'
+export PORT=5001
 
 export check_only=0
 
@@ -134,6 +137,11 @@ while true; do
 			check_only=1
 			continue
 		;;
+		'-p'|'--port')
+			PORT=$2
+			shift 2
+			continue
+		;;
 		'-h'|'--help')
 			shift 1
 			display_help
@@ -163,4 +171,4 @@ if [[ "$check_only" -eq 1 ]]; then
 fi
 
 
-flask --app charter_annotation run -p 5001
+flask --app charter_annotation run -p ${PORT}
