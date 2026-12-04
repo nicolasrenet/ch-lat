@@ -193,7 +193,7 @@ if __name__ == '__main__':
                 for l in expanded_lines:
                     print(l, end='')
             else:
-                if expanded_file_name.exists() and not args.overwrite_existing:
+                if Path(expanded_file_name).exists() and not args.overwrite_existing:
                     logger.warning(f"Output file {expanded_file_name} exists: skipping.")
                     sys.exit()
                 with open(expanded_file_name, 'w') as of_exp:
@@ -205,7 +205,7 @@ if __name__ == '__main__':
                 for l in abbreviated_lines:
                     print(l, end='')
             else:
-                if abbreviated_file_name.exists() and not args.overwrite_existing:
+                if Path(abbreviated_file_name).exists() and not args.overwrite_existing:
                     logger.warning(f"Output file {abbreviated_file_name} exists: skipping.")
                     sys.exit()
                 with open( abbreviated_file_name, 'w') as of_abr:
