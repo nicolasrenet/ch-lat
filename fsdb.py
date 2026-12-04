@@ -93,13 +93,17 @@ class Fsdb:
             outputfile.close()
         return returnValue
 
-    def read_img_metadata(self, archive_id:str, charter_img_id:str, suffix=None):
+    def read_img_metadata(self, archive_id:str, charter_img_id:str, suffix=None, checkfirst_suffix=None):
         if suffix is None:
             return {}
 
         infile, returnValue = None, {}
-        #print(f"self.search( {archive_id}, {charter_img_id}, suffix={suffix})")
-        data_path = self.search( archive_id, charter_img_id, suffix=suffix)
+        # check for existing file with the provided suffix first
+        data_path = None
+        if checkfirst_suffix:
+            data_path = self.search( archive_id, charter_img_id, suffix=checkfirst_suffix)
+        if not data_path:
+            data_path = self.search( archive_id, charter_img_id, suffix=suffix)
         #print(f"data_path={data_path}")
         if not data_path:
             return {}
@@ -314,12 +318,13 @@ class Fsdb:
     def write_line_transcriptions(self, line_transcriptions, charter_img_id ):
         """
         Export the aligned transcriptions:
-        1. Read the line candidate GT file
-        2. Update the segmentation dictionary with the transcription
+        1. Read the segmentation data: GT if exists, otherwise pre-GT
+        2. Update the segmentation dictionary with the transcriptions
         3. Save under a new name ('*.htr.gt.json')
+
         """
         # read htr/segmentation file
-        page_htr_dict = self.read_img_metadata('*', charter_img_id, self.config['pregt_htr_suffix'])
+        page_htr_dict = self.read_img_metadata('*', charter_img_id, self.config['pregt_htr_suffix'], checkfirst_suffix=self.config['gt_htr_suffix'])
         page_htr_dict["metadata"]["created"] = str(datetime.now().isoformat("T", "seconds"))
         page_htr_dict["metadata"]["comments"] += " + reviewed and exported in Ch-Lat."
         issues = []
@@ -341,6 +346,4 @@ class Fsdb:
             if issues:
                 self.write_img_metadata( issues, '*', charter_img_id, suffix=self.config['issues_htr_suffix'])
         return self.write_img_metadata( page_htr_dict, '*', charter_img_id, suffix=self.config['gt_htr_suffix'])
-
-
 
