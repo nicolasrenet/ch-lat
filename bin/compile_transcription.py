@@ -132,7 +132,7 @@ if __name__ == '__main__':
                     stats[flavour]['words']+= len(content.split(' '))
                     stats[flavour]['chars']+= len(list(content))
             except ValueError as e:
-                logger.error(f"{e}: {args.input_file}:{stats[flavour]['lines']}")
+                logger.error(f"{e}: {args.input_file}:{stats['exp']['lines']}")
                 return tuple()
             if args.parallel:
                 if args.width>0:
@@ -177,7 +177,7 @@ if __name__ == '__main__':
             output_file_logstr = expanded_file_name
         else:
             output_file_logstr = abbreviated_file_name
-        print(f"\n\n{args.input_file} →  {output_file_logstr if not args.standard_output else '-'}")
+        logger.info(f"\n\n{args.input_file} →  {output_file_logstr if not args.standard_output else '-'}")
 
         with open( args.input_file ) as if_both:
             for line in if_both:
