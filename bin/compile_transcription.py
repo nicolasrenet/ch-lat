@@ -35,10 +35,14 @@ Abbreviated string:
     "sigilli n%ri%munita% ape%det Actu% anno domi Mo cco lxo ixo"
 
 TODO:
+    - for ease of use and testing and to minimize dependencies, the script relies on line-based 
+      transformations, with apppropriate filters for the transcription line in the format of
+      choice---a more robust approach would parse the JSON or Page file.
     - compare with pre-GT files for
       + incomplete lines (bug in annotation tool)
       + removed uncertainty marks ($)
     - add processing description to "comment" key
+
 """
 
 from pathlib import Path
@@ -47,8 +51,12 @@ import argparse
 import re
 import pytest
 import logging
+from segtformats import segtformats as sgf
 
 logger = logging.getLogger(__name__)
+
+class AnnotationSyntaxError( Exception ):
+    pass
 
 def normalize( input_line): 
     # removing parentheses (rare: ask Johannes)
@@ -59,8 +67,21 @@ def normalize( input_line):
 
 
 pipe_separated_annotation_pattern = re.compile( r'\[?([^|\[\s]*)\|([^|\]\s]*)\]?-?' )
+parenthesized_content_pattern = re.compile(r'\([^)]+\)')
+parentheses_pattern = re.compile(r'[()]')
+stuck_bracket_l, stuck_bracket_r = r'[^ ]\[', r'\][^ ]'
+dbl_pipe, dbl_bracket_l, dbl_bracket_r = r'\|\|', r'\[\[', r'\]\]'
+ambiguous_brackets = r'\[[^|]*\]'
+faulty_annotation_pattern = re.compile(r'({})'.format('|'.join( [
+    stuck_bracket_l, stuck_bracket_r, 
+    dbl_pipe, dbl_bracket_l, dbl_bracket_r, 
+    ambiguous_brackets ])))
+
 
 def compile_annotations( input_line, location_dict={} ):
+    """
+    Split the line into a pair of strings: ( <abbreviated string>, <expanded strings>)
+    """
     words = normalize( input_line ).split(' ')
     lefts, rights = [], []
     incompletes = []
@@ -86,36 +107,81 @@ def compile_annotations( input_line, location_dict={} ):
     return (' '.join( [ l for l in lefts if l ]), ' '.join([r for r in rights if r])) 
         
 
+def normalize_annotations( input_line ):
+    """
+    Return a pair of strings: ( <string with normalized annotations>, <original string> )
+    """
+    words = normalize( input_line ).split(' ')
+    lefts, rights = [], []
+    for w in words:
+        try: 
+            left, right = '', ''
+            if w.find('|') >= 0:
+                left, right = re.sub( pipe_separated_annotation_pattern, r'\1|\2', w).split('|')
+                lefts.append( '[{}|{}]'.format( left, right ))
+            elif w[0]=='[':
+                left, right = w[1:], ''
+                lefts.append( '[{}|{}]'.format( left, right ))
+            elif w[-1]==']':
+                left, right = '', w[:-1]
+                lefts.append( '[{}|{}]'.format( left, right ))
+            else:
+                lefts.append(w)
+            rights.append(w)
+        except ValueError as e:
+            raise ValueError(f"{e} {w}")
+    return (' '.join( lefts ), ' '.join( rights )) 
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument("input_file", help="Input file; for standard input, indicate '-'.")
     parser.add_argument("--abbreviate", action='store_true', help="By default, the script generate both flavours of outputs; with this option, the abbreviated files are created, but their expanded counterpart is not, unless the '--expand' option is used.")
     parser.add_argument("--expand", action='store_true', help="By default, the script generate both flavours of outputs; with this option, the expanded files are created, but their abbreviated counterpart is not, unless the '--abbreviate' option is used.")
+    parser.add_argument("--normalize_annotations", action='store_true', help="Rewrite every annotation in redundant form ([...|...]); standard output only.")
     parser.add_argument("--expanded_suffix", help="Suffix to be added to the expanded transcription before the '.json' suffix.", default=".exp")
     parser.add_argument("--abbreviated_suffix", help="Suffix to be added to the abbreviated transcription before the '.json' suffix.", default=".abr")
     parser.add_argument("--line_pattern", help="A custom line pattern to isolate relevant part of the transcription line.", default='')
-    parser.add_argument("--input_format", help="File input format.", default="json")
+    parser.add_argument("--keep_parenthesized_content", action='store_true', help="Parenthesised content is for insertion or interlinear content that is to be ignored: use this option to include it.")
+    parser.add_argument("--input_format", choices=['json','page'],help="File input format.", default="json")
     parser.add_argument("--standard_output", action='store_true', help="Use standard output only.") 
     parser.add_argument("--parallel", action='store_true', help="Generate a plain text, line-by-line parallel output of expanded and abbreviated transcriptions on 2 columns on the standard output, instead of two separate files (mostly for text processing purpose).")
     parser.add_argument("--plain", action='store_true', help="Generate a plain text version, with only the numbered transcription lines.")
     parser.add_argument("--width", type=int, default=0, help="Only with --parallel and --plain: limit column width to <width>.") 
     parser.add_argument("--overwrite_existing", action='store_true', help="Overwrite existing files with output.")
-    parser.add_argument("--stats", action='store_true', default=False, help="Display basic statistics on transcriptions (lines, words, and characters.")
+    parser.add_argument("--stats", action='store_true', help="Display basic statistics on transcriptions (lines, words, and characters.")
+    parser.add_argument("--enforce_syntax", action='store_true', help="Abort file processing on syntactically incorrect annotations.")
+    parser.add_argument("--check_syntax", action='store_true', help="Check all annotations for syntax errors; no action performed.")
     parser.add_argument("--verbosity", choices=[0,1,2], help="Verbosity: 0=ERROR, 1=INFO, 2=DEBUG", type=int, default=1)
 
     args=parser.parse_args()
 
     logging.basicConfig(level=[logging.ERROR, logging.INFO, logging.DEBUG][args.verbosity])
     
-    if args.input_file != '-' and not Path( args.input_file ).exists():
-        logger.info(f'{args.input_file} does not exist. Abort.')
-        sys.exit()
+    # default line transcription pattern is JSON
+    json_line_pattern = re.compile(r'(^\s*"text":\s+")([^"]+)(".*)$')
+    page_line_pattern = re.compile( r'(^\s*<Unicode>)([^<]+)(</Unicode.*)$' )
+    line_transcription_pattern = json_line_pattern
 
-    # JSON default line pattern
-    line_transcription_pattern = re.compile(r'(^\s*"text":\s+")([^"]+)(".*)$') if not args.line_pattern else re.compile( args.line_pattern )
-    if args.input_format == 'page':
-        line_transcription_pattern = re.compile( r'(^\s*<Unicode>)([^<]+)(</Unicode.*)$' )
-
+    if args.input_file == '-':
+        if args.line_pattern:
+            line_transcription_pattern = args.line_pattern
+        elif args.input_format == 'page':
+            line_transcription_pattern = page_line_pattern
+    else: 
+        if not Path( args.input_file ).exists():
+            logger.info(f'{args.input_file} does not exist. Abort.')
+            sys.exit()
+        input_format = sgf.get_format( args.input_file )
+        logger.info(f"Detected input format {input_format}: '--input_format' parameter ({args.input_format}) will be ignored.")
+        if input_format == sgf.SegFormat.PAGE:
+            line_transcription_pattern = page_line_pattern
+        elif input_format == sgf.SegFormat.Unknown:
+            if args.line_pattern:
+                line_transcription_pattern = line_pattern
+            else:
+                logger.info("Unknown format detected: use the '--line_pattern' option to specify the transcription line pattern. Abort processing.")
+                sys.exit()
+    
     stats={"exp": {"lines": 0, "words": 0, "chars": 0}, "abr": {"lines": 0, "words": 0, "chars": 0} }
 
     def filter_line( line, stats ):
@@ -124,16 +190,35 @@ if __name__ == '__main__':
             before = transcription_match.group(1)
             content = transcription_match.group(2)
             after = transcription_match.group(3)
+            # if parenthesized content is kept, only the parenthesis chars are skipped
+            content = re.sub( parenthesized_content_pattern if args.keep_parenthesized_content else parentheses_pattern, '', content )
+
+            if args.enforce_syntax or args.check_syntax:
+                annotation_errors = faulty_annotation_pattern.findall( content )
+                if annotation_errors:
+                    logger.debug("ANNOTIONERROR")
+                    raise AnnotationSyntaxError(f"{annotation_errors}")
+            if args.check_syntax:
+                return ()
             try:
                 stats['exp']['lines']+=1
                 stats['abr']['lines']+=1
-                expanded_content, abbreviated_content = compile_annotations( content, {'filename': Path(args.input_file).name, 'line_no': stats['exp']['lines']} )
+
+                if args.normalize_annotations:
+                    rewritten_content, original_content = normalize_annotations( content )
+                    logger.debug(f"rewritten_content={rewritten_content}, original_content={original_content}")
+                    return (
+                            before + rewritten_content + after + '\n',
+                            before + original_content + after + '\n')
+                else:
+                    expanded_content, abbreviated_content = compile_annotations( content, {'filename': Path(args.input_file).name, 'line_no': stats['exp']['lines']} ) 
                 for flavour, content in (("exp", expanded_content), ("abr", abbreviated_content)):
                     stats[flavour]['words']+= len(content.split(' '))
                     stats[flavour]['chars']+= len(list(content))
             except ValueError as e:
                 logger.error(f"{e}: {args.input_file}:{stats['exp']['lines']}")
                 return tuple()
+ 
             if args.parallel:
                 if args.width>0:
                     return (f"{stats[flavour]['lines']:2}. {expanded_content[:args.width]}...",f"{abbreviated_content[:args.width]}...")
@@ -144,14 +229,14 @@ if __name__ == '__main__':
                     "{:2}. {}\n".format( stats['exp']['lines'], expanded_content[:args.width] if args.width else expanded_content),
                     "{:2}. {}\n".format( stats['exp']['lines'], abbreviated_content[:args.width] if args.width else abbreviated_content))
             else:
-                return( 
+                return ( 
                     before + expanded_content + after + '\n',
                     before + abbreviated_content + after + '\n')
         # non-transcription input line are pass-through
-        elif not (args.parallel or args.plain):
+        elif args.normalize_annotations or not (args.parallel or args.plain):
             return ( line, line )
         else:
-            return ()
+            return tuple()
 
     expanded_lines, abbreviated_lines = [], []
     if args.input_file == '-':
@@ -179,10 +264,24 @@ if __name__ == '__main__':
             output_file_logstr = abbreviated_file_name
         logger.info(f"\n\n{args.input_file} →  {output_file_logstr if not args.standard_output else '-'}")
 
+
+        # where the stuff happens
         with open( args.input_file ) as if_both:
-            for line in if_both:
-                compiled_pair = filter_line( line, stats )
+            for idx, line in enumerate( if_both ):
+                try:
+                    compiled_pair = filter_line( line, stats )
+                except AnnotationSyntaxError as e:
+                    logger.error(f"{args.input_file}: line {idx}: {e}.")
+                    if args.enforce_syntax:
+                        logger.error("Abort processing.")
+                        sys.exit()
+
                 if compiled_pair:
+                    if args.check_syntax:
+                        continue
+                    if args.normalize_annotations:
+                        print(compiled_pair[0], end='')
+                        continue
                     exp_line, abbr_line =  compiled_pair
                     expanded_lines.append( exp_line )
                     abbreviated_lines.append( abbr_line )
@@ -272,12 +371,32 @@ def test_incomplete_patterns(input_str, expected_left, expected_right):
 
 @pytest.mark.parametrize("input_str, expected_left, expected_right",
                          [
-                             ('[mines_gnadigen_herrn|msgh%en $ die jurisdiktion auf den beide', 'mines_gnadigen_herrn $ die jurisdiktion auf den beide', 'msgh%en $ die jurisdiktion auf den beide'),
-                             ('sicut in [literis|l%ris suis [infrascriptis|infrasciptis lucidius pleniusque [declarabitur|declarabitr Diligenter [inspicerem|inspic%em ac [legerem|leg%em [ipsorumque|ip%or%_q% tenorem fideliter', 'sicut in literis suis infrascriptis lucidius pleniusque declarabitur Diligenter inspicerem ac legerem ipsorumque tenorem fideliter', 'sicut in l%ris suis infrasciptis lucidius pleniusque declarabitr Diligenter inspic%em ac leg%em ip%or%_q% tenorem fideliter'),
+                             ('[mines_gnadigen_herrn|msgh%en $ die jurisdiktion auf den beide', 
+                              'mines_gnadigen_herrn $ die jurisdiktion auf den beide', 
+                              'msgh%en $ die jurisdiktion auf den beide'),
+                             ('sicut in [literis|l%ris suis [infrascriptis|infrasciptis lucidius pleniusque [declarabitur|declarabitr Diligenter [inspicerem|inspic%em ac [legerem|leg%em [ipsorumque|ip%or%_q% tenorem fideliter', 
+                              'sicut in literis suis infrascriptis lucidius pleniusque declarabitur Diligenter inspicerem ac legerem ipsorumque tenorem fideliter', 
+                              'sicut in l%ris suis infrasciptis lucidius pleniusque declarabitr Diligenter inspic%em ac leg%em ip%or%_q% tenorem fideliter'),
                              ])
 def test_transcriber_spaces( input_str, expected_left, expected_right):
 
     left, right = compile_annotations( input_str )
     assert left == expected_left
     assert right== expected_right
+
+
+@pytest.mark.parametrize("input_str, expected_normalized, expected_orig",
+                         [
+                             ('[mines_gnadigen_herrn|msgh%en $ die jurisdiktion auf den beide', 
+                              '[mines_gnadigen_herrn|msgh%en] $ die jurisdiktion auf den beide',
+                              '[mines_gnadigen_herrn|msgh%en $ die jurisdiktion auf den beide'),
+                             ('sicut in [literis|l%ris] suis infrascriptis|infrasciptis] lucidius |pleniusque declarabitur|declarabitr Diligenter| inspicerem|inspic%em ac [legerem|leg%em [ipsorumque|ip%or%_q% |tenorem fideliter',
+                              'sicut in [literis|l%ris] suis [infrascriptis|infrasciptis] lucidius [|pleniusque] [declarabitur|declarabitr] [Diligenter|] [inspicerem|inspic%em] ac [legerem|leg%em] [ipsorumque|ip%or%_q%] [|tenorem] fideliter',
+                              'sicut in [literis|l%ris] suis infrascriptis|infrasciptis] lucidius |pleniusque declarabitur|declarabitr Diligenter| inspicerem|inspic%em ac [legerem|leg%em [ipsorumque|ip%or%_q% |tenorem fideliter')
+                             ])
+def test_normalize_annotations( input_str, expected_normalized, expected_orig):
+
+    left, right = normalize_annotations( input_str )
+    assert left == expected_normalized
+    assert right== expected_orig
 
