@@ -221,13 +221,18 @@ if __name__ == '__main__':
  
             if args.parallel:
                 if args.width>0:
-                    return (f"{stats[flavour]['lines']:2}. {expanded_content[:args.width]}...",f"{abbreviated_content[:args.width]}...")
+                    #return (f"{stats[flavour]['lines']:2}. {expanded_content[:args.width]}...",f"{abbreviated_content[:args.width]}...")
+                    return (f"{expanded_content[:args.width]}...",f"{abbreviated_content[:args.width]}...")
                 else:
-                    return (f"{stats[flavour]['lines']:2}. {expanded_content}", f"{abbreviated_content}")
+                    #return (f"{stats[flavour]['lines']:2}. {expanded_content}", f"{abbreviated_content}")
+                    return (f"{expanded_content}", f"{abbreviated_content}")
             elif args.plain:
                 return ( 
-                    "{:2}. {}\n".format( stats['exp']['lines'], expanded_content[:args.width] if args.width else expanded_content),
-                    "{:2}. {}\n".format( stats['exp']['lines'], abbreviated_content[:args.width] if args.width else abbreviated_content))
+                    #"{:2}. {}\n".format( stats['exp']['lines'], expanded_content[:args.width] if args.width else expanded_content),
+                    (expanded_content[:args.width] if args.width else expanded_content) + '\n',
+                    #"{:2}. {}\n".format( stats['exp']['lines'], abbreviated_content[:args.width] if args.width else abbreviated_content)
+                    (abbreviated_content[:args.width] if args.width else abbreviated_content) + '\n'
+                )
             else:
                 return ( 
                     before + expanded_content + after + '\n',
