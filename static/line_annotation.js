@@ -556,18 +556,24 @@ function annotateLines(){
 		} else if ( ev.modifiers.shift ){
 			logState()
 			var clones = [];
+			var shapes = regionBoxes.children.concat(paths.children);
 			if (mode !== Modes.noPathCopy){
-				for (const p of paths.children.filter((elt)=> elt.isSelected)){
-					pc = p.clone();
-					selectPath(p, false);
-					selectPath(pc, true );
-					clones.push(pc);
+				for (const s of shapes.filter((elt)=> elt.isSelected)){
+					sc = s.clone();
+					selectPath(s, false);
+					selectPath(sc, true );
+					clones.push(sc);
 				}
 				mode=Modes.noPathCopy;
-				paths.addChildren( clones );
+				for (const c of clones ){
+					if (isRectangle(c)){
+						regionBoxes.addChild( c );
+					} else {
+						paths.addChild( c );
+					}
+				}
 			}
-			
-			for (const p of paths.children.filter((elt) => elt.isSelected)){
+			for (const p of shapes.filter((elt) => elt.isSelected)){
 				p.translate(ev.delta);
 			}
 		// move a segment
