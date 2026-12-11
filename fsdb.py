@@ -272,6 +272,7 @@ class Fsdb:
             line_tuples = []
             max_width = 0
             lines = itertools.chain.from_iterable( [ reg['lines'] for reg in page_dict['regions'] if 'lines' in reg ] )
+            
             have_issue = { issue['line_id']:True for issue in issues }
             
             for tl in lines:
