@@ -135,6 +135,7 @@ def normalize_annotations( input_line ):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument("input_file", help="Input file; for standard input, indicate '-'.")
+    parser.add_argument("--output_dir", help="Alternate directory for the output files (default: the input file's parent)", default='')
     parser.add_argument("--abbreviate", action='store_true', help="By default, the script generate both flavours of outputs; with this option, the abbreviated files are created, but their expanded counterpart is not, unless the '--expand' option is used.")
     parser.add_argument("--expand", action='store_true', help="By default, the script generate both flavours of outputs; with this option, the expanded files are created, but their abbreviated counterpart is not, unless the '--abbreviate' option is used.")
     parser.add_argument("--normalize_annotations", action='store_true', help="Rewrite every annotation in redundant form ([...|...]); standard output only.")
@@ -254,6 +255,13 @@ if __name__ == '__main__':
     else:
         expanded_file_name = re.sub(r'(\.[a-z]+)?\.([a-z]+)$', r'{}\1.\2'.format( args.expanded_suffix ), args.input_file )
         abbreviated_file_name = re.sub(r'(\.[a-z]+)?\.([a-z]+)$', r'{}\1.\2'.format( args.abbreviated_suffix ), args.input_file )
+        if args.output_dir:
+            output_path = Path(args.output_dir)
+            if not output_path.exists():
+                logger.error("Output directory {args.output_dir} does not exist! Abort.")
+                sys.exit()
+            expanded_file_name = output_path.joinpath( Path( expanded_file_name ).name)
+            abbreviated_file_name = output_path.joinpath( Path( abbreviated_file_name ).name)
         if args.plain:
             expanded_file_name = str(Path(expanded_file_name).with_suffix('.txt'))
             abbreviated_file_name = str(Path(abbreviated_file_name).with_suffix('.txt'))
