@@ -197,7 +197,7 @@ Resulting `*.htr.gt.json` file can be reviewed and corrected with the line trans
 
 ## 3. Running the transcription alignment/correction interface in Docker (Linux)
 
-Build the container:
+### 3.1 Build the container:
 
 ```bash
 cd dist
@@ -206,7 +206,7 @@ sudo docker build --file Dockerfile --network host --tag ch-lat ..
 sudo docker image save ch-lat | gzip > ch-lat.tar.gz
 ```
 
-3.1 Load and run in Linux:
+### 3.2 Load and run in Linux:
 
 ```bash
 cd dist
@@ -231,7 +231,7 @@ FLASK_fsdb_root=/fsdb_root # mounting point of the host machine's work tree in t
 The current configuration assumes that you are working with a flat folder of images and their corresponding metadata files (`.htr.pregt.json`, `*.htr.gt.json`). You may change it to work with an FSDB-compliant tree. The value of `FLASK_fsdb_root` is used by the Flask annotation app to find the container's mounting point for the work folder. 
 For most use cases, modifying the `env.sh` file is not needed.
 
-3.2 Run in Windows:
+### 3.3 Run in Windows:
 
 Look at the detailed installation steps in the [Windows-focused README.md](dist/README.md).
 
