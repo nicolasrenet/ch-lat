@@ -134,7 +134,7 @@ def normalize_annotations( input_line ):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    parser.add_argument("input_file", help="Input file; for standard input, indicate '-'.")
+    parser.add_argument("input_files", nargs='+', help="Input file; for standard input, indicate '-'.")
     parser.add_argument("--output_dir", help="Alternate directory for the output files (default: the input file's parent)", default='')
     parser.add_argument("--abbreviate", action='store_true', help="By default, the script generate both flavours of outputs; with this option, the abbreviated files are created, but their expanded counterpart is not, unless the '--expand' option is used.")
     parser.add_argument("--expand", action='store_true', help="By default, the script generate both flavours of outputs; with this option, the expanded files are created, but their abbreviated counterpart is not, unless the '--abbreviate' option is used.")
@@ -163,29 +163,10 @@ if __name__ == '__main__':
     page_line_pattern = re.compile( r'(^\s*<Unicode>)([^<]+)(</Unicode.*)$' )
     line_transcription_pattern = json_line_pattern
 
-    if args.input_file == '-':
-        if args.line_pattern:
-            line_transcription_pattern = args.line_pattern
-        elif args.input_format == 'page':
-            line_transcription_pattern = page_line_pattern
-    else: 
-        if not Path( args.input_file ).exists():
-            logger.info(f'{args.input_file} does not exist. Abort.')
-            sys.exit()
-        input_format = sgf.get_format( args.input_file )
-        logger.info(f"Detected input format {input_format}: '--input_format' parameter ({args.input_format}) will be ignored.")
-        if input_format == sgf.SegFormat.PAGE:
-            line_transcription_pattern = page_line_pattern
-        elif input_format == sgf.SegFormat.Unknown:
-            if args.line_pattern:
-                line_transcription_pattern = line_pattern
-            else:
-                logger.info("Unknown format detected: use the '--line_pattern' option to specify the transcription line pattern. Abort processing.")
-                sys.exit()
     
     stats={"exp": {"lines": 0, "words": 0, "chars": 0}, "abr": {"lines": 0, "words": 0, "chars": 0} }
 
-    def filter_line( line, stats ):
+    def filter_line( line, filename, stats ):
         transcription_match = line_transcription_pattern.match( line ) # whatever is a transcription in the input format (PageXML or JSON)
         if transcription_match:
             before = transcription_match.group(1)
@@ -212,12 +193,12 @@ if __name__ == '__main__':
                             before + rewritten_content + after + '\n',
                             before + original_content + after + '\n')
                 else:
-                    expanded_content, abbreviated_content = compile_annotations( content, {'filename': Path(args.input_file).name, 'line_no': stats['exp']['lines']} ) 
+                    expanded_content, abbreviated_content = compile_annotations( content, {'filename': Path(filename), 'line_no': stats['exp']['lines']} ) 
                 for flavour, content in (("exp", expanded_content), ("abr", abbreviated_content)):
                     stats[flavour]['words']+= len(content.split(' '))
                     stats[flavour]['chars']+= len(list(content))
             except ValueError as e:
-                logger.error(f"{e}: {args.input_file}:{stats['exp']['lines']}")
+                logger.error(f"{e}: {filename}:{stats['exp']['lines']}")
                 return tuple()
  
             if args.parallel:
@@ -244,101 +225,123 @@ if __name__ == '__main__':
         else:
             return tuple()
 
-    expanded_lines, abbreviated_lines = [], []
-    if args.input_file == '-':
+    if args.input_files[0] == '-':
+        expanded_lines, abbreviated_lines = [], []
+        if args.line_pattern:
+            line_transcription_pattern = args.line_pattern
+        elif args.input_format == 'page':
+            line_transcription_pattern = page_line_pattern
         for line in sys.stdin:
-            compiled_pair = filter_line( line, stats )
+            compiled_pair = filter_line( line, '-', stats )
             if compiled_pair:
                 exp_line, abbr_line =  compiled_pair
                 expanded_lines.append( exp_line )
                 abbreviated_lines.append( abbr_line )
-    else:
-        expanded_file_name = re.sub(r'(\.[a-z]+)?\.([a-z]+)$', r'{}\1.\2'.format( args.expanded_suffix ), args.input_file )
-        abbreviated_file_name = re.sub(r'(\.[a-z]+)?\.([a-z]+)$', r'{}\1.\2'.format( args.abbreviated_suffix ), args.input_file )
-        if args.output_dir:
-            output_path = Path(args.output_dir)
-            if not output_path.exists():
-                logger.error("Output directory {args.output_dir} does not exist! Abort.")
+    else: 
+        for input_file in args.input_files:
+            if not Path( input_file ).exists():
+                logger.info(f'{input_file} does not exist. Abort.')
                 sys.exit()
-            expanded_file_name = output_path.joinpath( Path( expanded_file_name ).name)
-            abbreviated_file_name = output_path.joinpath( Path( abbreviated_file_name ).name)
-        if args.plain:
-            expanded_file_name = str(Path(expanded_file_name).with_suffix('.txt'))
-            abbreviated_file_name = str(Path(abbreviated_file_name).with_suffix('.txt'))
-        
-        # just for logging purpose
-        combined_name =  re.sub(r'(\.[a-z]+)?\.([a-z]+)$', r'.{{{},{}}}\1\2'.format( args.expanded_suffix[1:], args.abbreviated_suffix[1:] ), args.input_file )
-        output_file_logstr = ''
-        if not (args.abbreviate or args.expand) or (args.abbreviate and args.expand):
-            output_file_logstr = combined_name
-        elif args.expand:
-            output_file_logstr = expanded_file_name
-        else:
-            output_file_logstr = abbreviated_file_name
-        logger.info(f"\n\n{args.input_file} →  {output_file_logstr if not args.standard_output else '-'}")
-
-
-        # where the stuff happens
-        with open( args.input_file ) as if_both:
-            for idx, line in enumerate( if_both ):
-                try:
-                    compiled_pair = filter_line( line, stats )
-                except AnnotationSyntaxError as e:
-                    logger.error(f"{args.input_file}: line {idx}: {e}.")
-                    if args.enforce_syntax:
-                        logger.error("Abort processing.")
-                        sys.exit()
-
-                if compiled_pair:
-                    if args.check_syntax:
-                        continue
-                    if args.normalize_annotations:
-                        print(compiled_pair[0], end='')
-                        continue
-                    exp_line, abbr_line =  compiled_pair
-                    expanded_lines.append( exp_line )
-                    abbreviated_lines.append( abbr_line )
-
-    if not args.parallel:
-        if args.expand or not (args.abbreviate or args.expand):
-            if args.standard_output:
-                for l in expanded_lines:
-                    print(l, end='')
-            else:
-                if Path(expanded_file_name).exists() and not args.overwrite_existing:
-                    logger.warning(f"Output file {expanded_file_name} exists: skipping.")
+            input_format = sgf.get_format( input_file )
+            logger.info(f"Detected input format {input_format}: '--input_format' parameter ({args.input_format}) will be ignored.")
+            if input_format == sgf.SegFormat.PAGE:
+                line_transcription_pattern = page_line_pattern
+            elif input_format == sgf.SegFormat.Unknown:
+                if args.line_pattern:
+                    line_transcription_pattern = line_pattern
+                else:
+                    logger.info("Unknown format detected: use the '--line_pattern' option to specify the transcription line pattern. Abort processing.")
                     sys.exit()
-                with open(expanded_file_name, 'w') as of_exp:
-                    for l in expanded_lines:
-                        of_exp.write( l )
 
-        if args.abbreviate or not (args.abbreviate or args.expand):
-            if args.standard_output:
-                for l in abbreviated_lines:
-                    print(l, end='')
-            else:
-                if Path(abbreviated_file_name).exists() and not args.overwrite_existing:
-                    logger.warning(f"Output file {abbreviated_file_name} exists: skipping.")
+            expanded_lines, abbreviated_lines = [], []
+            expanded_file_name = re.sub(r'(\.[a-z]+)?\.([a-z]+)$', r'{}\1.\2'.format( args.expanded_suffix ), input_file )
+            abbreviated_file_name = re.sub(r'(\.[a-z]+)?\.([a-z]+)$', r'{}\1.\2'.format( args.abbreviated_suffix ), input_file )
+            if args.output_dir:
+                output_path = Path(args.output_dir)
+                if not output_path.exists():
+                    logger.error("Output directory {args.output_dir} does not exist! Abort.")
                     sys.exit()
-                with open( abbreviated_file_name, 'w') as of_abr:
-                    for l in abbreviated_lines:
-                        of_abr.write( l )
-    else:
-        #if args.standard_output:
-        for exp_line, abbr_line in zip( expanded_lines, abbreviated_lines ):
-            print(f"{exp_line}\t{abbr_line}")
+                expanded_file_name = output_path.joinpath( Path( expanded_file_name ).name)
+                abbreviated_file_name = output_path.joinpath( Path( abbreviated_file_name ).name)
+            if args.plain:
+                expanded_file_name = str(Path(expanded_file_name).with_suffix('.txt'))
+                abbreviated_file_name = str(Path(abbreviated_file_name).with_suffix('.txt'))
+            
+            output_file_logstr = ''
+            if not (args.abbreviate or args.expand) or (args.abbreviate and args.expand):
+                output_file_logstr = f"({expanded_file_name}, {abbreviated_file_name})"
+            elif args.expand:
+                output_file_logstr = expanded_file_name
+            else:
+                output_file_logstr = abbreviated_file_name
+            logger.info(f"\n\n{input_file} →  {output_file_logstr if not args.standard_output else '-'}")
 
-    if args.stats:
-        print("-------------------------------------")
-        print("\t\tLines\tWords\tChars")
-        print("Expanded\t{}\t{}\t{}".format(
-                            stats['exp']['lines'],
-                            stats['exp']['words'],
-                            stats['exp']['chars']))
-        print("Abbreviated\t{}\t{}\t{}".format(
-                            stats['abr']['lines'],
-                            stats['abr']['words'],
-                            stats['abr']['chars']))
+
+            # where the stuff happens
+            failed = False
+            with open( input_file ) as if_both:
+                for idx, line in enumerate( if_both ):
+                    try:
+                        compiled_pair = filter_line( line, input_file, stats )
+                    except AnnotationSyntaxError as e:
+                        logger.error(f"{input_file}: line {idx}: {e}.")
+                        if args.enforce_syntax:
+                            logger.error("Abort processing.")
+                            failed = True
+                            break
+
+                    if compiled_pair:
+                        if args.check_syntax:
+                            continue
+                        if args.normalize_annotations:
+                            print(compiled_pair[0], end='')
+                            continue
+                        exp_line, abbr_line =  compiled_pair
+                        expanded_lines.append( exp_line )
+                        abbreviated_lines.append( abbr_line )
+            if failed:
+                continue
+
+            if not args.parallel:
+                if args.expand or not (args.abbreviate or args.expand):
+                    if args.standard_output:
+                        for l in expanded_lines:
+                            print(l, end='')
+                    else:
+                        if Path(expanded_file_name).exists() and not args.overwrite_existing:
+                            logger.warning(f"Output file {expanded_file_name} exists: skipping.")
+                            continue
+                        with open(expanded_file_name, 'w') as of_exp:
+                            for l in expanded_lines:
+                                of_exp.write( l )
+
+                if args.abbreviate or not (args.abbreviate or args.expand):
+                    if args.standard_output:
+                        for l in abbreviated_lines:
+                            print(l, end='')
+                    else:
+                        if Path(abbreviated_file_name).exists() and not args.overwrite_existing:
+                            logger.warning(f"Output file {abbreviated_file_name} exists: skipping.")
+                            continue
+                        with open( abbreviated_file_name, 'w') as of_abr:
+                            for l in abbreviated_lines:
+                                of_abr.write( l )
+            else:
+                #if args.standard_output:
+                for exp_line, abbr_line in zip( expanded_lines, abbreviated_lines ):
+                    print(f"{exp_line}\t{abbr_line}")
+
+            if args.stats:
+                print("-------------------------------------")
+                print("\t\tLines\tWords\tChars")
+                print("Expanded\t{}\t{}\t{}".format(
+                                    stats['exp']['lines'],
+                                    stats['exp']['words'],
+                                    stats['exp']['chars']))
+                print("Abbreviated\t{}\t{}\t{}".format(
+                                    stats['abr']['lines'],
+                                    stats['abr']['words'],
+                                    stats['abr']['chars']))
 ## Tests
                 
 @pytest.mark.parametrize("input_str, expected_left, expected_right",
