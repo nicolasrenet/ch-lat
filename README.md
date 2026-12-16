@@ -206,7 +206,7 @@ sudo docker build --file Dockerfile --network host --tag ch-lat ..
 sudo docker image save ch-lat | gzip > ch-lat.tar.gz
 ```
 
-### 3.2 Load and run in Linux:
+### 3.2 Load and run in Linux:
 
 ```bash
 cd dist
