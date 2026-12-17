@@ -146,7 +146,7 @@ if __name__ == '__main__':
     parser.add_argument("--input_format", choices=['json','page'],help="File input format.", default="json")
     parser.add_argument("--standard_output", action='store_true', help="Use standard output only.") 
     parser.add_argument("--parallel", action='store_true', help="Generate a plain text, line-by-line parallel output of expanded and abbreviated transcriptions on 2 columns on the standard output, instead of two separate files (mostly for text processing purpose).")
-    parser.add_argument("--plain", action='store_true', help="Generate a plain text version, with only the numbered transcription lines.")
+    parser.add_argument("--plain", action='store_true', help="A format modifier, that generates a plain text version for the flavours (abbreviated and/or expanded) chosen.")
     parser.add_argument("--width", type=int, default=0, help="Only with --parallel and --plain: limit column width to <width>.") 
     parser.add_argument("--overwrite_existing", action='store_true', help="Overwrite existing files with output.")
     parser.add_argument("--stats", action='store_true', help="Display basic statistics on transcriptions (lines, words, and characters.")
@@ -166,64 +166,38 @@ if __name__ == '__main__':
     
     stats={"exp": {"lines": 0, "words": 0, "chars": 0}, "abr": {"lines": 0, "words": 0, "chars": 0} }
 
-    def filter_line( line, filename, stats ):
-        transcription_match = line_transcription_pattern.match( line ) # whatever is a transcription in the input format (PageXML or JSON)
-        if transcription_match:
-            before = transcription_match.group(1)
-            content = transcription_match.group(2)
-            after = transcription_match.group(3)
-            # if parenthesized content is kept, only the parenthesis chars are skipped
-            content = re.sub( parenthesized_content_pattern if args.keep_parenthesized_content else parentheses_pattern, '', content )
+    def filter_line( line_content, flavors, filename, stats ):
+        """
+        Filter a transcription content (not an entire line) and return a tuple with 
+        + the expanded content
+        + the abbreviated content
+        What to do with it (separate file or 2-cols layout) is not the concern here.
+        """
+        if args.enforce_syntax or args.check_syntax:
+            annotation_errors = faulty_annotation_pattern.findall( line_content )
+            if annotation_errors:
+                logger.debug("ANNOTIONERROR")
+                raise AnnotationSyntaxError(f"{annotation_errors}")
+        if args.check_syntax:
+            return ()
+        try:
+            stats['exp']['lines']+=1
+            stats['abr']['lines']+=1
 
-            if args.enforce_syntax or args.check_syntax:
-                annotation_errors = faulty_annotation_pattern.findall( content )
-                if annotation_errors:
-                    logger.debug("ANNOTIONERROR")
-                    raise AnnotationSyntaxError(f"{annotation_errors}")
-            if args.check_syntax:
-                return ()
-            try:
-                stats['exp']['lines']+=1
-                stats['abr']['lines']+=1
-
-                if args.normalize_annotations:
-                    rewritten_content, original_content = normalize_annotations( content )
-                    logger.debug(f"rewritten_content={rewritten_content}, original_content={original_content}")
-                    return (
-                            before + rewritten_content + after + '\n',
-                            before + original_content + after + '\n')
-                else:
-                    expanded_content, abbreviated_content = compile_annotations( content, {'filename': Path(filename), 'line_no': stats['exp']['lines']} ) 
-                for flavour, content in (("exp", expanded_content), ("abr", abbreviated_content)):
-                    stats[flavour]['words']+= len(content.split(' '))
-                    stats[flavour]['chars']+= len(list(content))
-            except ValueError as e:
-                logger.error(f"{e}: {filename}:{stats['exp']['lines']}")
-                return tuple()
- 
-            if args.parallel:
-                if args.width>0:
-                    #return (f"{stats[flavour]['lines']:2}. {expanded_content[:args.width]}...",f"{abbreviated_content[:args.width]}...")
-                    return (f"{expanded_content[:args.width]}...",f"{abbreviated_content[:args.width]}...")
-                else:
-                    #return (f"{stats[flavour]['lines']:2}. {expanded_content}", f"{abbreviated_content}")
-                    return (f"{expanded_content}", f"{abbreviated_content}")
-            elif args.plain:
-                return ( 
-                    #"{:2}. {}\n".format( stats['exp']['lines'], expanded_content[:args.width] if args.width else expanded_content),
-                    (expanded_content[:args.width] if args.width else expanded_content) + '\n',
-                    #"{:2}. {}\n".format( stats['exp']['lines'], abbreviated_content[:args.width] if args.width else abbreviated_content)
-                    (abbreviated_content[:args.width] if args.width else abbreviated_content) + '\n'
-                )
+            if args.normalize_annotations:
+                rewritten_content, original_content = normalize_annotations( line_content )
+                logger.debug(f"rewritten_content={rewritten_content}, original_content={original_content}")
+                return ( rewritten_content, original_content )
             else:
-                return ( 
-                    before + expanded_content + after + '\n',
-                    before + abbreviated_content + after + '\n')
-        # non-transcription input line are pass-through
-        elif args.normalize_annotations or not (args.parallel or args.plain):
-            return ( line, line )
-        else:
+                expanded_content, abbreviated_content = compile_annotations( line_content, {'filename': Path(filename), 'line_no': stats['exp']['lines']} ) 
+            for flavour, line_content in (("exp", expanded_content), ("abr", abbreviated_content)):
+                stats[flavour]['words']+= len(content.split(' '))
+                stats[flavour]['chars']+= len(list(content))
+            return (expanded_content, abbreviated_content)
+        except ValueError as e:
+            logger.error(f"{e}: {filename}:{stats['exp']['lines']}")
             return tuple()
+
 
     if args.input_files[0] == '-':
         expanded_lines, abbreviated_lines = [], []
@@ -253,9 +227,11 @@ if __name__ == '__main__':
                     logger.info("Unknown format detected: use the '--line_pattern' option to specify the transcription line pattern. Abort processing.")
                     sys.exit()
 
-            expanded_lines, abbreviated_lines = [], []
             expanded_file_name = re.sub(r'(\.[a-z]+)?\.([a-z]+)$', r'{}\1.\2'.format( args.expanded_suffix ), input_file )
             abbreviated_file_name = re.sub(r'(\.[a-z]+)?\.([a-z]+)$', r'{}\1.\2'.format( args.abbreviated_suffix ), input_file )
+            parallel_file_name = re.sub(r'([^.]+)\..+', r'\1.tsv', input_file )
+            expanded_plain_file_name = Path( parallel_file_name ).with_suffix(f'{args.expanded_suffix}.txt')
+            abbreviated_plain_file_name = Path( parallel_file_name ).with_suffix(f'{args.abbreviated_suffix}.txt')
             if args.output_dir:
                 output_path = Path(args.output_dir)
                 if not output_path.exists():
@@ -267,69 +243,111 @@ if __name__ == '__main__':
                 expanded_file_name = str(Path(expanded_file_name).with_suffix('.txt'))
                 abbreviated_file_name = str(Path(abbreviated_file_name).with_suffix('.txt'))
             
-            output_file_logstr = ''
-            if not (args.abbreviate or args.expand) or (args.abbreviate and args.expand):
-                output_file_logstr = f"({expanded_file_name}, {abbreviated_file_name})"
-            elif args.expand:
-                output_file_logstr = expanded_file_name
+            output_file_logstrings = []
+            flavors = {'exp': False, 'abr': False, 'prl': False }
+            if not (args.abbreviate or args.expand or args.parallel):
+                output_file_logstrings = [ expanded_file_name, abbreviated_file_name, parallel_file_name ]
+                for k in ('exp', 'abr', 'prl'):
+                    flavors[k]=True
             else:
-                output_file_logstr = abbreviated_file_name
-            logger.info(f"\n\n{input_file} →  {output_file_logstr if not args.standard_output else '-'}")
+                if args.expand:
+                    output_file_logstrings.append( expanded_file_name )
+                    flavors['exp']=True
+                if args.abbreviate:
+                    output_file_logstrings.append( abbreviated_file_name )
+                    flavors['abr']=True
+                if args.parallel:
+                    output_file_logstrings.append( parallel_file_name )
+                    flavors['prl']=True
+            logger.info(f"\n\n{input_file} →  {', '.join(output_file_logstrings) if not args.standard_output else '-'}")
 
 
             # where the stuff happens
             failed = False
+            # store all lines of the original file (including non-transcription lines)
+            expanded_lines, abbreviated_lines = [], []
+            # store only transcription lines (for plain and parallel format)
+            expanded_plain, abbreviated_plain = [], []
             with open( input_file ) as if_both:
                 for idx, line in enumerate( if_both ):
-                    try:
-                        compiled_pair = filter_line( line, input_file, stats )
-                    except AnnotationSyntaxError as e:
-                        logger.error(f"{input_file}: line {idx}: {e}.")
-                        if args.enforce_syntax:
-                            logger.error("Abort processing.")
-                            failed = True
-                            break
+                    transcription_match = line_transcription_pattern.match( line ) # whatever is a transcription in the input format (PageXML or JSON)
+                    if transcription_match:
+                        before = transcription_match.group(1)
+                        content = transcription_match.group(2)
+                        after = transcription_match.group(3)
+                        # if parenthesized content is kept, only the parenthesis chars are skipped
+                        content = re.sub( parenthesized_content_pattern if args.keep_parenthesized_content else parentheses_pattern, '', content )
+                        try:
+                            compiled_pair = filter_line( content, flavors, input_file, stats )
+                        except AnnotationSyntaxError as e:
+                            logger.error(f"{input_file}: line {idx}: {e}.")
+                            if args.enforce_syntax:
+                                logger.error("Abort processing.")
+                                failed = True
+                                break
+                        if compiled_pair:
+                            if args.check_syntax:
+                                continue
+                            if args.normalize_annotations:
+                                print(compiled_pair[0], end='')
+                                continue
+                            exp_line, abbr_line =  compiled_pair
+                            expanded_lines.append( before + exp_line + after[:-1] )
+                            abbreviated_lines.append( before + abbr_line + after[:-1] )
+                            expanded_plain.append( exp_line )
+                            abbreviated_plain.append( abbr_line )
+                    else:
+                        expanded_lines.append( line[:-1] )
+                        abbreviated_lines.append( line[:-1] )
 
-                    if compiled_pair:
-                        if args.check_syntax:
-                            continue
-                        if args.normalize_annotations:
-                            print(compiled_pair[0], end='')
-                            continue
-                        exp_line, abbr_line =  compiled_pair
-                        expanded_lines.append( exp_line )
-                        abbreviated_lines.append( abbr_line )
-            if failed:
+            if failed or args.check_syntax:
                 continue
 
-            if not args.parallel:
-                if args.expand or not (args.abbreviate or args.expand):
-                    if args.standard_output:
-                        for l in expanded_lines:
-                            print(l, end='')
-                    else:
-                        if Path(expanded_file_name).exists() and not args.overwrite_existing:
-                            logger.warning(f"Output file {expanded_file_name} exists: skipping.")
-                            continue
-                        with open(expanded_file_name, 'w') as of_exp:
-                            for l in expanded_lines:
-                                of_exp.write( l )
+            default_expanded, default_abbreviated = expanded_lines, abbreviated_lines
+            if args.plain:
+                default_expanded, default_abbreviated = expanded_plain, abbreviated_plain
 
-                if args.abbreviate or not (args.abbreviate or args.expand):
-                    if args.standard_output:
-                        for l in abbreviated_lines:
-                            print(l, end='')
-                    else:
-                        if Path(abbreviated_file_name).exists() and not args.overwrite_existing:
-                            logger.warning(f"Output file {abbreviated_file_name} exists: skipping.")
-                            continue
-                        with open( abbreviated_file_name, 'w') as of_abr:
-                            for l in abbreviated_lines:
-                                of_abr.write( l )
-            else:
-                #if args.standard_output:
-                for exp_line, abbr_line in zip( expanded_lines, abbreviated_lines ):
-                    print(f"{exp_line}\t{abbr_line}")
+            if flavors['exp']:
+                if args.standard_output:
+                    for l in default_expanded:
+                        print(l)
+                else:
+                    if Path(expanded_file_name).exists() and not args.overwrite_existing:
+                        logger.warning(f"Output file {expanded_file_name} exists: skipping.")
+                        continue
+                    with open(expanded_file_name, 'w') as of_exp:
+                        for l in default_expanded:
+                            of_exp.write( l )
+
+            if flavors['abr']:
+                if args.standard_output:
+                    for l in default_abbreviated:
+                        print(l)
+                else:
+                    if Path(abbreviated_file_name).exists() and not args.overwrite_existing:
+                        logger.warning(f"Output file {abbreviated_file_name} exists: skipping.")
+                        continue
+                    with open( abbreviated_file_name, 'w') as of_abr:
+                        for l in default_abbreviated:
+                            of_abr.write( l )
+
+            if flavors['prl']:
+                if args.standard_output:
+                    for exp_line, abbr_line in zip( expanded_plain, abbreviated_plain ):
+                        if args.width:
+                            print( f"{exp_line[:args.width]}...\t{abbr_line[:args.width]}...")
+                        else:
+                            print(f"{exp_line}\t{abbr_line}")
+                else:
+                    if Path(parallel_file_name).exists() and not args.overwrite_existing:
+                        logger.warning(f"Output file {parallel_file_name} exists: skipping.")
+                        continue
+                    with open( parallel_file_name, 'w') as of_prl:
+                        for exp_line, abbr_line in zip( expanded_plain, abbreviated_plain ):
+                            if args.width:
+                                of_prl.write( f"{exp_line[:args.width]}...\t{abbr_line[:args.width]}...\n")
+                            else:
+                                of_prl.write( f"{exp_line}\t{abbr_line}\n" )
 
             if args.stats:
                 print("-------------------------------------")
