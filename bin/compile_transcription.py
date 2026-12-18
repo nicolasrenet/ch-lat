@@ -8,18 +8,18 @@ From a single transcription file where each abbreviated form is encoded as `[<wh
 (eg. '[communitam|%munita%]'), generate 2 files, with expanded and abbreviated transcriptions, respectively. 
 
 + It enforces the assumption that annotations have been made mostly at word-level, even 
-  though expansions ([<...>|) may contain transcriber-added spaces (_), that accordingly
-  should not be used as separators between two annotations.
+  though either the left or the right side ([<...>|) may contain explicit 'blank' characters ('_'): 
+  that stand for transcriber-added and transcriber-removed spaces, respectively. They should not be used
+  as separators between two annotation.
   Corollary: no `<what you read>|<what you see>` pair should contain a space.
 + Spaces are normalized.
-+ Transcriber-added space markers ('_') can be part of expansions and are kept as such in the resulting output
 + All possible, unambiguous syntactic variations of annotations are handled:
   - [abc|cde], [abc|cde, abc|cde, abc|cde] →  'abc', 'cde'
   - [abc, [abc|, [abc|], abc| → 'abc', ''
   - cde], |cde], [|cde], |cde → '', 'cde'
   Note that some of these patterns don't have a well-defined meaning or are 
   problematic at best: '[abc|]' reads 'abc' out of nothing, '[|def]' reads 
-  nothing from 'def' ('[$$$|def]' may be better), ...
+  nothing from 'def' (in this case, '[$$$|def]' may be better), ...
 + Minimal dependencies: the file format can be anything where each transcripted document line is stored on its
   own line (eg. '"text": "..."' in JSON, or '<Unicode>...</Unicode>'). JSON is the default; PageXML is available
   as an option; additionally, a regexp pattern (with 1 group representing the transcription text portion of the
@@ -116,7 +116,7 @@ def normalize_annotations( input_line ):
     for w in words:
         try: 
             left, right = '', ''
-            if w.find('|') >= 0:
+            if w.find('|') >= 0:  
                 left, right = re.sub( pipe_separated_annotation_pattern, r'\1|\2', w).split('|')
                 lefts.append( '[{}|{}]'.format( left, right ))
             elif w[0]=='[':
@@ -132,20 +132,31 @@ def normalize_annotations( input_line ):
             raise ValueError(f"{e} {w}")
     return (' '.join( lefts ), ' '.join( rights )) 
 
+
+def line_match_to_parts( pattern_match, group_count ):
+    if group_count == 3:
+        return transcription_match.groups()
+    elif group_count == 2:
+        return (*transcription_match.groups(), '')
+    elif group_count == 1:
+        return ('', transcription_match.group(1), '')
+    return ('', transcription_match.group(0), '')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    parser.add_argument("input_files", nargs='+', help="Input file; for standard input, indicate '-'.")
+    parser.add_argument("input_files", nargs='+', help="Input file. The transcription lines to be processed are determined by (in the order of precedence) (1) the detected format (JSON or Page) (2) the --input_format option ('json' or 'page')  (3) the --line_pattern option. For standard input, pass '-' as the sole input file; a line in the standard input that does not match a transcription line is kept unchanged; use the --input_format option to choose a built-in line pattern or provide your own with --line_pattern; by default all standard input lines match.")
     parser.add_argument("--output_dir", help="Alternate directory for the output files (default: the input file's parent)", default='')
     parser.add_argument("--abbreviate", action='store_true', help="Generate the abbreviated version of the transcription lines.")
     parser.add_argument("--expand", action='store_true', help="Generate the expanded version of the transcription lines.")
     parser.add_argument("--parallel", action='store_true', help="Generate a plain text, line-by-line parallel output of the expanded and abbreviated transcriptions on 2 columns.")
-    parser.add_argument("--plain", action='store_true', help="A format modifier, that generates a plain text version for the flavours (abbreviated and/or expanded) chosen.")
+    parser.add_argument("--plain", action='store_true', help="A format modifier, that skips over any non-transcription line, in order to generate a plain text version for the flavours (abbreviated and/or expanded) chosen.")
     parser.add_argument("--normalize_annotations", action='store_true', help="Rewrite every annotation in redundant form ([...|...]); standard output only.")
     parser.add_argument("--expanded_suffix", help="Suffix to be added to the expanded transcription output file before the input suffix.", default=".exp")
     parser.add_argument("--abbreviated_suffix", help="Suffix to be added to the abbreviated transcription output file before theinput suffix.", default=".abr")
-    parser.add_argument("--line_pattern", help="A custom line pattern to isolate relevant part of the transcription line.", default='')
     parser.add_argument("--keep_parenthesized_content", action='store_true', help="Parenthesised content is for insertion or interlinear content that is to be ignored: use this option to include it.")
-    parser.add_argument("--input_format", choices=['json','page'],help="File input format: to be used when processing standard input (when processing file, the format is autodetected).", default="json")
+    parser.add_argument("--input_format", choices=['json','page',''],help="File input format: to be used when processing standard input (when processing file, the format is autodetected).", default='')
+    parser.add_argument("--line_pattern", help="A custom pattern to detect the transcription line and to isolate the relevant part in it. Use 3 capturing groups for better output control (before, content, after). With 2, 1 or 0 capturing groups, the transcription content is matched in groups 2, 1, and 0, respectively.", default='')
     parser.add_argument("--standard_output", action='store_true', help="Use standard output only.") 
     parser.add_argument("--width", type=int, default=0, help="Only with --parallel and --plain: limit column width to <width>.") 
     parser.add_argument("--overwrite_existing", action='store_true', help="Overwrite existing files with output.")
@@ -163,7 +174,6 @@ if __name__ == '__main__':
     page_line_pattern = re.compile( r'(^\s*<Unicode>)([^<]+)(</Unicode.*)$' )
     line_transcription_pattern = json_line_pattern
 
-    
     flavors = {'exp': bool(args.expand), 'abr': bool(args.abbreviate), 'prl': bool(args.parallel) }
     if not (args.abbreviate or args.expand or args.parallel or args.check_syntax or args.normalize_annotations):
         logger.error("Use one or more of the --expand, --abbreviate, and --parallel options to choose the output flavours.")
@@ -207,19 +217,24 @@ if __name__ == '__main__':
     # Stream processing: standard input to output
     if args.input_files[0] == '-':
         expanded_lines, abbreviated_lines = [], []
-        if args.line_pattern:
-            line_transcription_pattern = args.line_pattern
-        elif args.input_format == 'page':
+        if args.input_format == 'page':
             line_transcription_pattern = page_line_pattern
+        elif args.input_format == 'json':
+            line_transcription_pattern = json_line_pattern
+        elif args.line_pattern:
+            line_transcription_pattern = re.compile( args.line_pattern )
+            if line_transcription_pattern.groups > 3:
+                raise ValueError(f"The --line_pattern argument can have at most 3 capturing groups (before, content, after)!")
+        else:
+            line_transcription_pattern = re.compile('^()(.+)()$')
         for line in sys.stdin:
             transcription_match = line_transcription_pattern.match( line ) 
             if transcription_match:
                 expanded_line, abbreviated_line = line.rstrip(), line.rstrip()
                 expanded_line_plain, abbreviated_line_plain = line.rstrip(), line.rstrip()
-                before = transcription_match.group(1)
-                content = transcription_match.group(2)
-                after = transcription_match.group(3)
-                # if parenthesized content is kept, only the parenthesis chars are skipped
+                before, content, after = line_match_to_parts( transcription_match, line_transcription_pattern.groups )
+
+                # if parenthesized content is kept, only the parenthesis chars '(', ')' are skipped
                 content = re.sub( parenthesized_content_pattern if args.keep_parenthesized_content else parentheses_pattern, '', content )
                 try:
                     compiled_pair = filter_line( content, '-' )
@@ -265,7 +280,9 @@ if __name__ == '__main__':
             line_transcription_pattern = page_line_pattern
         elif input_format == sgf.SegFormat.Unknown:
             if args.line_pattern:
-                line_transcription_pattern = line_pattern
+                line_transcription_pattern = re.compile( args.line_pattern )
+                if line_transcription_pattern.groups > 3:
+                    raise ValueError(f"The --line_pattern argument can have at most 3 capturing groups (before, content, after)!")
             else:
                 logger.info("Unknown format detected: use the '--line_pattern' option to specify the transcription line pattern. Abort processing.")
                 sys.exit()
@@ -304,9 +321,7 @@ if __name__ == '__main__':
             for idx, line in enumerate( if_both ):
                 transcription_match = line_transcription_pattern.match( line ) 
                 if transcription_match:
-                    before = transcription_match.group(1)
-                    content = transcription_match.group(2)
-                    after = transcription_match.group(3)
+                    before, content, after = line_match_to_parts( transcription_match, line_transcription_pattern.groups )
                     # if parenthesized content is kept, only the parenthesis chars are skipped
                     content = re.sub( parenthesized_content_pattern if args.keep_parenthesized_content else parentheses_pattern, '', content )
                     try:
